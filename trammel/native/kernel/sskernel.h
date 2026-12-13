@@ -60,6 +60,10 @@ sk_solid *sk_union(sk_solid *a, sk_solid *b);
 sk_solid *sk_difference(sk_solid *a, sk_solid *b);
 sk_solid *sk_intersection(sk_solid *a, sk_solid *b);
 sk_solid *sk_translate(sk_solid *a, double dx, double dy, double dz);
+/* Whittle: extrude along any vector t (not in the plane): SolveSpace's skewed extrusion. */
+sk_solid *sk_extrude_vec(sk_profile *p, double tx, double ty, double tz);
+/* Whittle: rotate by the quaternion q = (w, x, y, z) (normalised), then translate by t. */
+sk_solid *sk_transform(sk_solid *a, const double t[3], const double q[4]);
 void sk_solid_free(sk_solid *s);
 
 /* Volume of the triangulated solid at the current chord tolerance (curved

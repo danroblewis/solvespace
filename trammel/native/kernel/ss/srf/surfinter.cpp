@@ -158,8 +158,16 @@ void SSurface::IntersectAgainst(SSurface *b, SShell *agnstA, SShell *agnstB,
 
             double up, vp, ud, vd;
             s->ClosestPointTo(p, &up, &vp);
-            ud = (dl.Dot(tu)) / tu.MagSquared();
-            vd = (dl.Dot(tv)) / tv.MagSquared();
+            // Whittle: dl = ud*tu + vd*tv, solved; dividing by |tu|^2 and |tv|^2 alone holds only when tu and tv
+            // are perpendicular, which the side faces of a skewed extrusion (parallelograms) are not, and the line
+            // was then trimmed short, so the boolean's trim loops did not close.
+            {
+                double uu = tu.Dot(tu), uv = tu.Dot(tv), vv = tv.Dot(tv);
+                double det = uu*vv - uv*uv;
+                double lu = dl.Dot(tu), lv = dl.Dot(tv);
+                ud = (lu*vv - lv*uv) / det;
+                vd = (lv*uu - lu*uv) / det;
+            }
 
             // so u = up + t*ud
             //    v = vp + t*vd

@@ -5,7 +5,9 @@
 #   docker build -t trammel-engine-lab native/docker
 #   docker run --rm --platform linux/arm64 -v $PWD:/t -w /t trammel-engine-lab sh native/build.sh
 # The solver's copy of SolveSpace's containers and maths is compiled in namespace SlvsSolver, the kernel's in SolveSpace, so
-# the two copies do not collide. Only sk_* and ts_* are exported.
+# the two copies do not collide.
+# Whittle: a copy of ../../trammel/native with whittle.diff applied (sk_extrude_vec, sk_transform, the two kernel fixes for
+# skewed planar faces). Only sk_* and ts_* are exported. Run from the Whittle folder, mounted at /t.
 set -e
 PIDS=
 N=/t/native
@@ -30,4 +32,4 @@ ls -la $N/build/libtrammel.so
 readelf -d $N/build/libtrammel.so | grep NEEDED
 echo "LSE instructions (must be in libgcc's run-time-checked helpers only):"
 objdump -d $N/build/libtrammel.so | grep -cE '\s(ldadd|swp|cas|ldclr|ldset)[a-z]*\s' || true
-cp $N/build/libtrammel.so /t/engine/libtrammel.so
+cp $N/build/libtrammel.so /t/engine/libtrammel.so  # Whittle: /t is the Whittle folder, so this is its own engine copy

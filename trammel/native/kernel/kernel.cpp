@@ -465,6 +465,45 @@ sk_solid *sk_translate(sk_solid *a, double dx, double dy, double dz) {
     }, (sk_solid *)nullptr);
 }
 
+/* Whittle: an extrusion along any vector (SolveSpace's skewed extrude group: the shell is
+ * MakeFromExtrusionOf(loops, 0, t) with t not along the normal). t must not lie in the plane. */
+sk_solid *sk_extrude_vec(sk_profile *p, double tx, double ty, double tz) {
+    return guarded([&]() -> sk_solid * {
+        if(!p) fail("null profile");
+        if(!isfin(tx) || !isfin(ty) || !isfin(tz)) fail("non-finite extrusion vector");
+        Vector t1 = Vector::From(tx, ty, tz);
+        if(fabs(t1.Dot(p->n)) < LENGTH_EPS) fail("extrusion vector lies in the sketch plane");
+        Loops L;
+        assemble(p, &L);
+        sk_solid *s = new sk_solid();
+        Vector t0 = {};
+        RgbaColor c = RgbaColor::From(150, 150, 150);
+        try {
+            for(SBezierLoopSet &sbls : L.sblss.l) s->shell.MakeFromExtrusionOf(&sbls, t0, t1, c);
+        } catch(...) { delete s; throw; }
+        return finish(s);
+    }, (sk_solid *)nullptr);
+}
+
+/* Whittle: a rigid placement, as a SolveSpace linked group's: p' = q.Rotate(p) + t,
+ * q = (w, x, y, z), normalised here. (Group::GenerateShellAndMesh, Type::LINKED.) */
+sk_solid *sk_transform(sk_solid *a, const double t[3], const double q[4]) {
+    return guarded([&]() -> sk_solid * {
+        if(!a) fail("null solid");
+        for(int i = 0; i < 3; i++) if(!isfin(t[i])) fail("non-finite translation");
+        for(int i = 0; i < 4; i++) if(!isfin(q[i])) fail("non-finite quaternion");
+        Quaternion qq = Quaternion::From(q[0], q[1], q[2], q[3]);
+        double m = qq.Magnitude();
+        if(m < 1e-9) fail("zero quaternion");
+        qq = qq.ScaledBy(1.0 / m);
+        sk_solid *s = new sk_solid();
+        s->shell.MakeFromTransformationOf(&a->shell, Vector::From(t[0], t[1], t[2]), qq, 1.0);
+        s->failed = a->failed;
+        s->booleanNaked = a->booleanNaked;
+        return s;
+    }, (sk_solid *)nullptr);
+}
+
 void sk_solid_free(sk_solid *s) { delete s; }
 
 

@@ -433,8 +433,10 @@ void SSurface::ClosestPointTo(Vector p, double *u, double *v, bool mustConverge)
             Vector tx = bv.Cross(n).ScaledBy(1.0/bv.MagSquared());
 
             Vector dp = p.Minus(orig);
-            *u = dp.Dot(bu) / tx.MagSquared();
-            *v = dp.Dot(bv) / ty.MagSquared();
+            // Whittle: dp.tx and dp.ty, not dp.bu and dp.bv; the same only when bu and bv are perpendicular
+            // (a skewed extrusion's side faces are parallelograms), as in the iteration below.
+            *u = dp.Dot(tx) / tx.MagSquared();
+            *v = dp.Dot(ty) / ty.MagSquared();
             return;
         }
     }
