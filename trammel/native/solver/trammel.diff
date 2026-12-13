@@ -1,0 +1,79 @@
+--- upstream/src/system.cpp	2026-12-09 13:59:51
++++ system.cpp	2026-12-09 15:37:00
+@@ -10,6 +10,7 @@
+ 
+ #include <Eigen/Core>
+ #include <Eigen/SparseQR>
++#include <Eigen/Dense>
+ 
+ namespace SolveSpace {
+ 
+@@ -601,7 +602,9 @@
+         Param *pp = SK.GetParam(p.h);
+         pp->val = val;
+         pp->known = true;
+-        pp->free  = p.free;
++        // Trammel: a parameter substituted by another (a coincident point)
++        // is exactly as free as the one that stands for it.
++        pp->free  = it == subMap.end() ? p.free : it->second->free;
+     }
+     return rankOk ? SolveResult::OKAY : SolveResult::REDUNDANT_OKAY;
+ 
+@@ -665,7 +668,37 @@
+     mat.A.sym.setZero();
+ }
+ 
++// Trammel: which of the free method to use. 1: from one QR of the Jacobian
++// (a parameter is free when some motion that keeps every equation satisfied
++// moves it: its row of the Jacobian's null space is not zero); 2: SolveSpace's
++// own loop, one symbolic Jacobian and rank test per parameter. The two agree;
++// the first is much faster.
++int TrammelFreeMethod = 1;
++
+ void System::MarkParamsFree(bool find) {
++    if(find && TrammelFreeMethod == 1) {
++        using namespace Eigen;
++        for(auto &p : param) p.free = false;
++        // mat holds the Jacobian of the tag-0 parameters at the solution (TestRank just evaluated it).
++        if(mat.n == 0) return;
++        if(mat.m == 0) {                                        // no equations: every parameter is free
++            for(auto &p : param) if(p.tag == 0) p.free = true;
++            return;
++        }
++        MatrixXd At = MatrixXd(mat.A.num).transpose();          // n x m
++        ColPivHouseholderQR<MatrixXd> qr(At);
++        int r = (int)qr.rank();
++        if(r >= mat.n) return;                                  // nothing free
++        MatrixXd Q = qr.householderQ() * MatrixXd::Identity(mat.n, mat.n);
++        MatrixXd N = Q.rightCols(mat.n - r);                    // a basis of the null space
++        for(int j = 0; j < mat.n; j++) {
++            if(N.row(j).norm() > 1e-6) {
++                Param *pp = param.FindByIdNoOops(mat.param[j]);
++                if(pp && pp->tag == 0) pp->free = true;
++            }
++        }
++        return;
++    }
+     // If requested, find all the free (unbound) variables. This might be
+     // more than the number of degrees of freedom. Don't always do this,
+     // because the display would get annoying and it's slow.
+--- upstream/src/util.cpp	2026-12-09 13:59:51
++++ util.cpp	2026-12-09 15:06:44
+@@ -8,6 +8,7 @@
+ #include <cstdio>
+ #include <chrono>
+ #include <limits>
++#include <stdexcept>
+ 
+ #include "solvespace.h"
+ 
+@@ -19,7 +20,8 @@
+     formattedMsg += ssprintf("File %s, line %u, function %s:\n", file, line, function);
+     formattedMsg += ssprintf("Assertion failed: %s.\n", condition);
+     formattedMsg += ssprintf("Message: %s.\n", message);
+-    Platform::FatalError(formattedMsg);
++    // Trammel: an assertion is an error the caller sees, never an abort().
++    throw std::runtime_error(formattedMsg);
+ }
+ 
+ std::string ssprintf(const char *fmt, ...)

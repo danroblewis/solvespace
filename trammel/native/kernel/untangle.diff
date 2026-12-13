@@ -1,0 +1,390 @@
+--- ../../upstream/src/./exportstep.cpp	2026-12-09 13:59:51
++++ ./exportstep.cpp	2026-12-09 14:01:05
+@@ -628,26 +628,10 @@
+         );
+ }
+ 
+-void StepFileWriter::ExportSurfacesTo(const Platform::Path &filename) {
+-    Group *g = SK.GetGroup(SS.GW.activeGroup);
+-    SShell *shell = &(g->runningShell);
+-
+-    if(shell->surface.IsEmpty()) {
+-        Error("The model does not contain any surfaces to export.%s",
+-              !g->runningMesh.l.IsEmpty()
+-                  ? "\n\nThe model does contain triangles from a mesh, but "
+-                    "a triangle mesh cannot be exported as a STEP file. Try "
+-                    "File -> Export Mesh... instead."
+-                  : "");
+-        return;
+-    }
++void StepFileWriter::ExportSurfacesTo(SShell *shell, FILE *out) {
++    if(shell->surface.IsEmpty()) Error("The shell has no surfaces to export.");
++    f = out;
+ 
+-    f = OpenFile(filename, "wb");
+-    if(!f) {
+-        Error("Couldn't write to '%s'", filename.raw.c_str());
+-        return;
+-    }
+-
+     // Initialization of lists.
+     pointAliases = {};
+     curveAliases = {};
+@@ -693,7 +677,6 @@
+ 
+     WriteFooter();
+ 
+-    fclose(f);
+     advancedFaces.Clear();
+     pointAliases.clear();
+     curveAliases.clear();
+--- ../../upstream/src/./mesh.cpp	2026-12-09 13:59:51
++++ ./mesh.cpp	2026-12-09 14:01:16
+@@ -338,27 +338,8 @@
+ }
+ 
+ bool SMesh::IsEmpty() const { return (l.IsEmpty()); }
+-
+-uint32_t SMesh::FirstIntersectionWith(Point2d mp) const {
+-    Vector rayPoint = SS.GW.UnProjectPoint3({mp.x, mp.y, 0.0});
+-    Vector rayDir = SS.GW.UnProjectPoint3({mp.x, mp.y, 1.0}).Minus(rayPoint);
+-
+-    uint32_t face = 0;
+-    double faceT = VERY_NEGATIVE;
+-    for(int i = 0; i < l.n; i++) {
+-        const STriangle &tr = l[i];
+-        if(tr.meta.face == 0) continue;
+ 
+-        double t;
+-        if(!tr.Raytrace(rayPoint, rayDir, &t, NULL)) continue;
+-        if(t > faceT) {
+-            face  = tr.meta.face;
+-            faceT = t;
+-        }
+-    }
+-
+-    return face;
+-}
++// FirstIntersectionWith (mouse picking through the graphics window) removed for the kernel.
+ 
+ Vector SMesh::GetCenterOfMass() const {
+     Vector center = {};
+--- ../../upstream/src/./srf/shell.cpp	2026-12-09 13:59:51
++++ ./srf/shell.cpp	2026-12-09 14:01:16
+@@ -168,7 +168,7 @@
+     double dist  = distf - dists;
+     int sections = (int)(fabs(anglef - angles) / (PI / 2) + 1);
+     double wedge = (anglef - angles) / sections;
+-    int startMapping = Group::REMAP_LATHE_START, endMapping = Group::REMAP_LATHE_END;
++    int startMapping = 0, endMapping = 0;
+ 
+     if(CheckNormalAxisRelationship(sbls, pt, axis, anglef-angles, distf-dists)) {
+         swap(angles, anglef);
+@@ -200,16 +200,14 @@
+                              u.RotatedAbout(axis, angles), v.RotatedAbout(axis, angles));
+     s0.color = color;
+ 
+-    hEntity face0 = group->Remap(Entity::NO_ENTITY, startMapping);
+-    s0.face = face0.v;
++    // face remap to the sketch removed
+ 
+     s1 = SSurface::FromPlane(
+         orig.Plus(u).RotatedAbout(pt, axis, anglef).Plus(axis.ScaledBy(distf)),
+         u.ScaledBy(-1).RotatedAbout(axis, anglef), v.RotatedAbout(axis, anglef));
+     s1.color = color;
+ 
+-    hEntity face1 = group->Remap(Entity::NO_ENTITY, endMapping);
+-    s1.face = face1.v;
++    // face remap to the sketch removed
+ 
+     hSSurface hs0 = surface.AddAndAssignId(&s0);
+     hSSurface hs1 = surface.AddAndAssignId(&s1);
+@@ -235,14 +233,6 @@
+                         sb, pt, axis, angles + (wedge)*j, angles + (wedge) * (j + 1),
+                         dists + j * dist / sections, dists + (j + 1) * dist / sections);
+                     ss.color = color;
+-                    if(sb->entity != 0) {
+-                        hEntity he;
+-                        he.v          = sb->entity;
+-                        hEntity hface = group->Remap(he, Group::REMAP_LINE_TO_FACE);
+-                        if(SK.entity.FindByIdNoOops(hface) != NULL) {
+-                            ss.face = hface.v;
+-                        }
+-                    }
+                     revs[j] = surface.AddAndAssignId(&ss);
+                 }
+             }
+@@ -387,14 +377,6 @@
+                     SSurface ss = SSurface::FromRevolutionOf(sb, pt, axis, (PI / 2) * j,
+                                                              (PI / 2) * (j + 1), 0.0, 0.0);
+                     ss.color = color;
+-                    if(sb->entity != 0) {
+-                        hEntity he;
+-                        he.v = sb->entity;
+-                        hEntity hface = group->Remap(he, Group::REMAP_LINE_TO_FACE);
+-                        if(SK.entity.FindByIdNoOops(hface) != NULL) {
+-                            ss.face = hface.v;
+-                        }
+-                    }
+                     revs[j] = surface.AddAndAssignId(&ss);
+                 }
+             }
+--- ../../upstream/src/./util.cpp	2026-12-09 13:59:51
++++ ./util.cpp	2026-12-09 14:03:40
+@@ -19,7 +19,7 @@
+     formattedMsg += ssprintf("File %s, line %u, function %s:\n", file, line, function);
+     formattedMsg += ssprintf("Assertion failed: %s.\n", condition);
+     formattedMsg += ssprintf("Message: %s.\n", message);
+-    Platform::FatalError(formattedMsg);
++    throw KernelError(formattedMsg);
+ }
+ 
+ std::string ssprintf(const char *fmt, ...)
+@@ -42,28 +42,7 @@
+     return result;
+ }
+ 
+-char32_t utf8_iterator::operator*()
+-{
+-    const uint8_t *it = (const uint8_t*) this->p;
+-    char32_t result = *it;
+ 
+-    if((result & 0x80) != 0) {
+-      unsigned int mask = 0x40;
+-
+-      do {
+-        result <<= 6;
+-        unsigned int c = (*++it);
+-        mask   <<= 5;
+-        result  += c - 0x80;
+-      } while((result & mask) != 0);
+-
+-      result &= mask - 1;
+-    }
+-
+-    this->n = (const char*) (it + 1);
+-    return result;
+-}
+-
+ int64_t GetMilliseconds()
+ {
+     auto timestamp = std::chrono::steady_clock::now().time_since_epoch();
+@@ -107,105 +86,12 @@
+ }
+ 
+ //-----------------------------------------------------------------------------
+-// Format the string for our message box appropriately, and then display
+-// that string.
+-//-----------------------------------------------------------------------------
+-static void MessageBox(const char *fmt, va_list va, bool error,
+-                       std::function<void()> onDismiss = std::function<void()>())
+-{
+-#ifndef LIBRARY
+-    va_list va_size;
+-    va_copy(va_size, va);
+-    int size = vsnprintf(NULL, 0, fmt, va_size);
+-    ssassert(size >= 0, "vsnprintf could not encode string");
+-    va_end(va_size);
+-
+-    std::string text;
+-    text.resize(size);
+-
+-    vsnprintf(&text[0], size + 1, fmt, va);
+-
+-    // Split message text using a heuristic for better presentation.
+-    size_t separatorAt = 0;
+-    while(separatorAt != std::string::npos) {
+-        size_t dotAt = text.find('.', separatorAt + 1),
+-               colonAt = text.find(':', separatorAt + 1);
+-        separatorAt = min(dotAt, colonAt);
+-        if(separatorAt == std::string::npos ||
+-                (separatorAt + 1 < text.size() && isspace(text[separatorAt + 1]))) {
+-            break;
+-        }
+-    }
+-    std::string message = text;
+-    std::string description;
+-    if(separatorAt != std::string::npos) {
+-        message = text.substr(0, separatorAt + 1);
+-        if(separatorAt + 1 < text.size()) {
+-            description = text.substr(separatorAt + 1);
+-        }
+-    }
+-
+-    if(description.length() > 0) {
+-        std::string::iterator it = description.begin();
+-        while(isspace(*it)) it++;
+-        description = description.substr(it - description.begin());
+-    }
+-
+-    Platform::MessageDialogRef dialog = CreateMessageDialog(SS.GW.window);
+-    if (!dialog) {
+-        if (error) {
+-            fprintf(stderr, "Error: %s\n", message.c_str());
+-        } else {
+-            fprintf(stderr, "Message: %s\n", message.c_str());
+-        }
+-        if(onDismiss) {
+-            onDismiss();
+-        }
+-        return;
+-    }
+-    using Platform::MessageDialog;
+-    if(error) {
+-        dialog->SetType(MessageDialog::Type::ERROR);
+-    } else {
+-        dialog->SetType(MessageDialog::Type::INFORMATION);
+-    }
+-    dialog->SetTitle(error ? C_("title", "Error") : C_("title", "Message"));
+-    dialog->SetMessage(message);
+-    if(!description.empty()) {
+-        dialog->SetDescription(description);
+-    }
+-    dialog->AddButton(C_("button", "&OK"), MessageDialog::Response::OK,
+-                      /*isDefault=*/true);
+-
+-    dialog->onResponse = [=](MessageDialog::Response _response) {
+-        if(onDismiss) {
+-            onDismiss();
+-        }
+-    };
+-    dialog->ShowModal();
+-#endif
++void Error(const char *fmt, ...) {
++    va_list f; va_start(f, fmt); char buf[512]; vsnprintf(buf, sizeof buf, fmt, f); va_end(f);
++    throw KernelError(buf);
+ }
+-void Error(const char *fmt, ...)
+-{
+-    va_list f;
+-    va_start(f, fmt);
+-    MessageBox(fmt, f, /*error=*/true);
+-    va_end(f);
+-}
+-void Message(const char *fmt, ...)
+-{
+-    va_list f;
+-    va_start(f, fmt);
+-    MessageBox(fmt, f, /*error=*/false);
+-    va_end(f);
+-}
+-void MessageAndRun(std::function<void()> onDismiss, const char *fmt, ...)
+-{
+-    va_list f;
+-    va_start(f, fmt);
+-    MessageBox(fmt, f, /*error=*/false, onDismiss);
+-    va_end(f);
+-}
++void Message(const char *, ...) {}
++void MessageAndRun(std::function<void()> onDismiss, const char *, ...) { if(onDismiss) onDismiss(); }
+ 
+ //-----------------------------------------------------------------------------
+ // Solve a mostly banded matrix. In a given row, there are LEFT_OF_DIAG
+@@ -258,14 +144,6 @@
+     return q;
+ }
+ 
+-Quaternion Quaternion::From(hParam w, hParam vx, hParam vy, hParam vz) {
+-    Quaternion q;
+-    q.w  = SK.GetParam(w )->val;
+-    q.vx = SK.GetParam(vx)->val;
+-    q.vy = SK.GetParam(vy)->val;
+-    q.vz = SK.GetParam(vz)->val;
+-    return q;
+-}
+ 
+ Quaternion Quaternion::From(Vector axis, double dtheta) {
+     Quaternion q;
+@@ -435,13 +313,6 @@
+ }
+ 
+ 
+-Vector Vector::From(hParam x, hParam y, hParam z) {
+-    Vector v;
+-    v.x = SK.GetParam(x)->val;
+-    v.y = SK.GetParam(y)->val;
+-    v.z = SK.GetParam(z)->val;
+-    return v;
+-}
+ 
+ bool Vector::EqualsExactly(Vector v) const {
+     return EXACT(x == v.x &&
+@@ -599,26 +470,7 @@
+     }
+ }
+ 
+-Vector Vector::ProjectVectorInto(hEntity wrkpl) const {
+-    EntityBase *w = SK.GetEntity(wrkpl);
+-    Vector u = w->Normal()->NormalU();
+-    Vector v = w->Normal()->NormalV();
+ 
+-    double up = this->Dot(u);
+-    double vp = this->Dot(v);
+-
+-    return (u.ScaledBy(up)).Plus(v.ScaledBy(vp));
+-}
+-
+-Vector Vector::ProjectInto(hEntity wrkpl) const {
+-    EntityBase *w = SK.GetEntity(wrkpl);
+-    Vector p0 = w->WorkplaneGetOffset();
+-
+-    Vector f = this->Minus(p0);
+-
+-    return p0.Plus(f.ProjectVectorInto(wrkpl));
+-}
+-
+ Point2d Vector::Project2d(Vector u, Vector v) const {
+     Point2d p;
+     p.x = this->Dot(u);
+@@ -1032,50 +884,6 @@
+            p.y <= (maxp.y + r);
+ }
+ 
+-const std::vector<double>& StipplePatternDashes(StipplePattern pattern) {
+-    static bool initialized;
+-    static std::vector<double> dashes[(size_t)StipplePattern::LAST + 1];
+-    if(!initialized) {
+-        // Inkscape ignores all elements that are exactly zero instead of drawing
+-        // them as dots, so set those to 1e-6.
+-        dashes[(size_t)StipplePattern::CONTINUOUS] =
+-            {};
+-        dashes[(size_t)StipplePattern::SHORT_DASH] =
+-            { 1.0, 2.0 };
+-        dashes[(size_t)StipplePattern::DASH] =
+-            { 1.0, 1.0 };
+-        dashes[(size_t)StipplePattern::DASH_DOT] =
+-            { 1.0, 0.5, 1e-6, 0.5 };
+-        dashes[(size_t)StipplePattern::DASH_DOT_DOT] =
+-            { 1.0, 0.5, 1e-6, 0.5, 1e-6, 0.5 };
+-        dashes[(size_t)StipplePattern::DOT] =
+-            { 1e-6, 0.5 };
+-        dashes[(size_t)StipplePattern::LONG_DASH] =
+-            { 2.0, 0.5 };
+-        dashes[(size_t)StipplePattern::FREEHAND] =
+-            { 1.0, 2.0 };
+-        dashes[(size_t)StipplePattern::ZIGZAG] =
+-            { 1.0, 2.0 };
+-    }
++// StipplePatternDashes / StipplePatternLength (line styles for drawing) removed for the kernel.
+ 
+-    return dashes[(size_t)pattern];
+-}
+-
+-double StipplePatternLength(StipplePattern pattern) {
+-    static bool initialized;
+-    static double lengths[(size_t)StipplePattern::LAST + 1];
+-    if(!initialized) {
+-        for(size_t i = 0; i < (size_t)StipplePattern::LAST; i++) {
+-            const std::vector<double> &dashes = StipplePatternDashes((StipplePattern)i);
+-            double length = 0.0;
+-            for(double dash : dashes) {
+-                length += dash;
+-            }
+-            lengths[i] = length;
+-        }
+-    }
+-
+-    return lengths[(size_t)pattern];
+-}
+-
+ } // namespace SolveSpace
